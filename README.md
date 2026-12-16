@@ -49,6 +49,18 @@ El zip ya trae `ffmpeg.exe` (el codificador). No hace falta instalar nada más.
 La configuración se guarda sola en `%APPDATA%\RosaCaster\<instancia>\config.xml` junto al registro
 `rosacaster.log`.
 
+**Escuchar lo que sale al aire:** en *Fuente → Escuchar (monitor)* elige una salida (por ejemplo unos
+audífonos USB) y oirás exactamente lo que va a los encoders, con DSP y plugins, sin el retardo del stream.
+No elijas la misma salida que estás capturando con el loopback: el audio volvería a entrar y haría eco.
+
+**Respaldo:** en *Opciones → Exportar respaldo (.zip)* se guarda toda la configuración (fuente, DSP,
+plugins con sus ajustes, encoders con contraseñas, metadatos, programador). *Importar respaldo (.zip)*
+la restaura y reinicia RosaCaster; antes guarda una copia automática de la configuración actual.
+Los plugins Winamp DSP (como Stereo Tool) guardan sus propios ajustes: respalda también sus presets.
+
+**Stereo Tool:** la versión Winamp DSP (`dsp_stereo_tool.dll`) es de 32 bits y solo carga en
+RosaCaster-win32. Con RosaCaster-win64 usa la versión VST de 64 bits de Stereo Tool.
+
 ## Funciones
 
 | Área | Qué hace |
@@ -61,6 +73,8 @@ La configuración se guarda sola en `%APPDATA%\RosaCaster\<instancia>\config.xml
 | Metadatos | Texto manual, archivo de texto (primera línea), XML con plantilla, URL. Prefijo, sufijo, filtro de palabras ("jingle;cortina") y texto por defecto. Codificación UTF-8 / Latin-1 automática |
 | Estadísticas | Oyentes actuales y pico por encoder y total |
 | 24/7 | Programador horario por días, inicio con Windows, reinicio automático si el programa se cae, impedir suspensión, bandeja del sistema, aviso de silencio |
+| Monitor | Escucha en otra salida de audio lo mismo que va a los encoders (después del DSP) |
+| Respaldo | Exportar / importar toda la configuración en un archivo .zip |
 | Instancias | `RosaCaster.exe --instance=Nombre` abre un perfil independiente (otra cadena DSP, otros encoders) |
 
 ### Mensajes de error comunes

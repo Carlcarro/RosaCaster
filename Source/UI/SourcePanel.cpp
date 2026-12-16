@@ -23,11 +23,18 @@ SourcePanel::SourcePanel (AppController& a) : app (a)
         rateBox.addItem (juce::String (r) + " Hz", r);
     rateBox.setSelectedId (app.config.source.networkSampleRate, juce::dontSendNotification);
     form.addRow ("Frecuencia de trabajo", rateBox);
+    form.addRow ("Escuchar (monitor)", monitorBox);
     addAndMakeVisible (form);
+
+    monitorBox.onChange = [this] { applyMonitorChoice(); };
+    monitorHint.setText ("El monitor reproduce lo mismo que sale al servidor (con DSP y plugins), sin el retardo del stream. "
+                         "Elija una salida distinta a la que captura el loopback para no crear eco.", juce::dontSendNotification);
+    monitorHint.setColour (juce::Label::textColourId, Colours::dimText);
+    addAndMakeVisible (monitorHint);
 
     urlEditor.setText (app.config.source.networkUrl);
     urlEditor.setTextToShowWhenEmpty ("http://servidor:8000/stream", juce::Colours::grey);
-    refreshButton.onClick = [this] { refreshLoopbackDevices(); };
+    refreshButton.onClick = [this] { refreshLoopbackDevices(); refreshMonitorDevices(); };
 
     loopbackHint.setText ("Consejo: si RadioBOSS reproduce por una tarjeta o cable virtual (por ejemplo VB-Cable), elige ese "
                           "dispositivo aqui para enviar solo la senal del aire.", juce::dontSendNotification);
@@ -46,6 +53,7 @@ SourcePanel::SourcePanel (AppController& a) : app (a)
     addAndMakeVisible (status);
 
     refreshLoopbackDevices();
+    refreshMonitorDevices();
     updateVisibility();
     startTimer (1000);
 }
@@ -66,6 +74,67 @@ void SourcePanel::refreshLoopbackDevices()
             selected = (int) i + 2;
     }
     loopbackBox.setSelectedId (selected, juce::dontSendNotification);
+}
+
+void SourcePanel::refreshMonitorDevices()
+{
+    monitorDevices = MonitorOutput::listOutputDevices();
+    monitorBox.clear (juce::dontSendNotification);
+    monitorBox.addItem ("Apagado", 1);
+    int selected = 1;
+    for (int i = 0; i < monitorDevices.size(); ++i)
+    {
+        monitorBox.addItem (monitorDevices[i], i + 2);
+        if (monitorDevices[i] == app.config.source.monitorDeviceName)
+            selected = i + 2;
+    }
+    if (selected == 1 && app.config.source.monitorDeviceName.isNotEmpty())
+    {
+        // La salida guardada no esta conectada ahora: se muestra igual para no perderla.
+        monitorBox.addItem (app.config.source.monitorDeviceName + "  (no disponible)", 1000);
+        selected = 1000;
+    }
+    monitorBox.setSelectedId (selected, juce::dontSendNotification);
+}
+
+bool SourcePanel::monitorWouldFeedBack (const juce::String& monitorName) const
+{
+    if (app.config.source.type != SourceConfig::Type::Loopback || monitorName.isEmpty())
+        return false;
+
+    for (auto& d : loopbackDevices)
+    {
+        const bool captured = app.config.source.loopbackDeviceId.isEmpty() ? d.isDefault
+                                                                          : d.id == app.config.source.loopbackDeviceId;
+        if (captured && (d.name == monitorName || d.name.containsIgnoreCase (monitorName) || monitorName.containsIgnoreCase (d.name)))
+            return true;
+    }
+    return false;
+}
+
+void SourcePanel::applyMonitorChoice()
+{
+    const int id = monitorBox.getSelectedId();
+    if (id == 1000)
+        return;   // dispositivo guardado pero desconectado: no tocar
+
+    const juce::String name = id >= 2 ? monitorDevices[id - 2] : juce::String();
+
+    if (monitorWouldFeedBack (name))
+    {
+        showMessage ("Monitor",
+                     "\"" + name + "\" es la misma salida que se esta capturando con el loopback.\n\n"
+                     "Si escucha ahi, el audio procesado vuelve a entrar y se produce eco. "
+                     "Elija otra salida (por ejemplo audifonos USB) o haga que RadioBOSS reproduzca por un cable virtual.",
+                     true);
+        refreshMonitorDevices();
+        return;
+    }
+
+    app.config.source.monitorDeviceName = name;
+    if (! app.applyMonitor())
+        showMessage ("Monitor", "No se pudo abrir la salida:\n" + app.lastMonitorError, true);
+    app.save();
 }
 
 void SourcePanel::updateVisibility()
@@ -102,6 +171,14 @@ void SourcePanel::apply()
 
     if (! app.applySource())
         showMessage ("No se pudo iniciar la fuente", app.lastSourceError, true);
+
+    if (monitorWouldFeedBack (s.monitorDeviceName))
+    {
+        Log::warn ("Monitor", "Monitor apagado: era la misma salida que captura el loopback");
+        s.monitorDeviceName = {};
+        app.applyMonitor();
+        refreshMonitorDevices();
+    }
     app.save();
 }
 
@@ -122,6 +199,7 @@ void SourcePanel::resized()
     status.setBounds (bottom);
     r.removeFromBottom (8);
     form.setBounds (r.removeFromTop (form.getIdealHeight()));
+    monitorHint.setBounds (r.removeFromTop (40).withTrimmedLeft (178));
     if (loopbackHint.isVisible())
         loopbackHint.setBounds (r.removeFromTop (48).withTrimmedLeft (178));
     if (deviceSelector->isVisible())

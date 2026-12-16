@@ -1,4 +1,5 @@
 #include "Panels.h"
+#include "Core/Backup.h"
 
 namespace rosa
 {
@@ -7,6 +8,10 @@ OptionsPanel::OptionsPanel (AppController& a, std::function<void()> applied) : a
     const auto& st = app.config.station;
     const auto& o = app.config.options;
 
+    form.addHeading ("Respaldo de la configuracion");
+    form.addRow ("", exportButton);
+    form.addRow ("", importButton);
+    form.addRow ("", backupHint);
     form.addHeading ("Datos de la emisora (se envian al servidor)");
     form.addRow ("Nombre", stationName);
     form.addRow ("Genero", genre);
@@ -78,6 +83,12 @@ OptionsPanel::OptionsPanel (AppController& a, std::function<void()> applied) : a
 
     openFolderButton.onClick = [this] { app.configFile.getParentDirectory().startAsProcess(); };
 
+    exportButton.onClick = [this] { exportBackup(); };
+    importButton.onClick = [this] { importBackup(); };
+    backupHint.setText ("Guarda en un .zip la fuente, el DSP, los plugins con sus ajustes, los encoders, los metadatos y el programador.",
+                        juce::dontSendNotification);
+    backupHint.setColour (juce::Label::textColourId, Colours::dimText);
+
     applyButton.setColour (juce::TextButton::buttonColourId, Colours::darkGreen);
     applyButton.onClick = [this] { apply(); };
     addAndMakeVisible (applyButton);
@@ -105,6 +116,112 @@ void OptionsPanel::apply()
     app.save();
     if (onApplied) onApplied();
     showMessage ("Opciones", "Opciones guardadas. Los datos de la emisora se aplican en la proxima conexion de cada encoder.");
+}
+
+void OptionsPanel::exportBackup()
+{
+    app.save();   // incluir el estado actual de los plugins
+    const auto start = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
+                           .getChildFile (Backup::suggestedFileName (app.instanceName));
+    chooser = std::make_unique<juce::FileChooser> ("Guardar respaldo de RosaCaster", start, "*.zip");
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                              | juce::FileBrowserComponent::warnAboutOverwriting,
+                          [this] (const juce::FileChooser& fc)
+    {
+        auto dest = fc.getResult();
+        if (dest == juce::File())
+            return;
+        if (! dest.hasFileExtension (".zip"))
+            dest = dest.withFileExtension (".zip");
+
+        juce::String err;
+        if (Backup::createZip (app.configFile, app.instanceName, dest, err))
+        {
+            Log::info ("Respaldo", "Respaldo guardado en " + dest.getFullPathName());
+            showMessage ("Respaldo guardado", "Se guardo el respaldo en:\n" + dest.getFullPathName()
+                         + "\n\nIncluye las contrasenas de los servidores: guardelo en un lugar seguro.");
+        }
+        else
+        {
+            Log::error ("Respaldo", err);
+            showMessage ("Respaldo", err, true);
+        }
+    });
+}
+
+void OptionsPanel::importBackup()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Abrir respaldo de RosaCaster",
+                                                   juce::File::getSpecialLocation (juce::File::userDocumentsDirectory), "*.zip");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [this] (const juce::FileChooser& fc)
+    {
+        const auto zip = fc.getResult();
+        if (zip == juce::File())
+            return;
+
+        juce::String err;
+        if (Backup::readConfigFromZip (zip, err) == nullptr)
+        {
+            showMessage ("Importar respaldo", err, true);
+            return;
+        }
+
+        auto opts = juce::MessageBoxOptions()
+                        .withIconType (juce::MessageBoxIconType::QuestionIcon)
+                        .withTitle ("Importar respaldo")
+                        .withMessage ("Se reemplazara toda la configuracion de la instancia \"" + app.instanceName + "\" con:\n"
+                                      + zip.getFileName() + "\n\n"
+                                      "Antes se guarda automaticamente una copia de la configuracion actual en la carpeta de configuracion.\n"
+                                      "Si esta transmitiendo, la transmision se detiene y RosaCaster se reinicia.")
+                        .withButton ("Importar y reiniciar", 1)
+                        .withButton ("Cancelar", 0);
+        juce::AlertWindow::showAsync (opts, [this, zip] (int r) { if (r == 1) restoreFromZip (zip); });
+    });
+}
+
+void OptionsPanel::restoreFromZip (const juce::File& zip)
+{
+    juce::String err;
+    auto xml = Backup::readConfigFromZip (zip, err);
+    if (xml == nullptr)
+    {
+        showMessage ("Importar respaldo", err, true);
+        return;
+    }
+
+    // Copia de seguridad automatica de lo actual
+    app.save();
+    const auto safety = app.configFile.getParentDirectory()
+                            .getChildFile ("antes-de-importar-" + Backup::suggestedFileName (app.instanceName));
+    if (! Backup::createZip (app.configFile, app.instanceName, safety, err))
+    {
+        showMessage ("Importar respaldo", "No se pudo guardar la copia de la configuracion actual, no se importo nada.\n\n" + err, true);
+        return;
+    }
+
+    // Mantener el nombre de instancia de esta copia del programa
+    if (auto* o = xml->getChildByName ("OPTIONS"))
+        o->setAttribute ("instanceName", app.instanceName);
+
+    juce::TemporaryFile tmp (app.configFile);
+    if (! xml->writeTo (tmp.getFile()) || ! tmp.overwriteTargetFileWithTemporary())
+    {
+        showMessage ("Importar respaldo", "No se pudo escribir " + app.configFile.getFullPathName(), true);
+        return;
+    }
+
+    Log::info ("Respaldo", "Configuracion importada desde " + zip.getFullPathName() + " (copia anterior: " + safety.getFileName() + ")");
+    app.saveBlocked = true;
+    app.engine.stopStreaming();
+
+    const auto exe = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
+    if (! exe.startAsProcess ("--instance=\"" + app.instanceName + "\" --restarted"))
+    {
+        showMessage ("Importar respaldo", "Configuracion importada. Cierre y vuelva a abrir RosaCaster para aplicarla.");
+        return;
+    }
+    juce::JUCEApplication::getInstance()->systemRequestedQuit();
 }
 
 void OptionsPanel::resized()

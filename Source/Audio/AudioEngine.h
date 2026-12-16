@@ -3,6 +3,7 @@
 #include <juce_events/juce_events.h>
 #include "Core/Config.h"
 #include "Sources.h"
+#include "Monitor.h"
 #include "Dsp/DspChain.h"
 #include "Stream/EncoderInstance.h"
 #include "Stream/MetadataReader.h"
@@ -25,6 +26,10 @@ public:
 
     juce::AudioDeviceManager& getDeviceManager() noexcept { return deviceManager; }
     DspChain& getDsp() noexcept { return dsp; }
+    MonitorOutput& getMonitor() noexcept { return monitor; }
+
+    /** true si la fuente esta procesando el audio con la cadena DSP (frecuencia preparada). */
+    bool isDspActive() const noexcept { return preparedRate.load() == currentRate.load(); }
 
     // ---- Fuente ----
     /** (Re)inicia la fuente segun la configuracion. Devuelve false y error si falla. */
@@ -64,6 +69,7 @@ private:
 
     juce::AudioDeviceManager deviceManager;
     DspChain dsp;
+    MonitorOutput monitor;
     std::unique_ptr<AudioInput> input;
     mutable juce::CriticalSection inputLock;
 

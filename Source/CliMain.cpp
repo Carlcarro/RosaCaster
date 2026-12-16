@@ -2,7 +2,7 @@
 // Uso:
 //   RosaCasterCli --config archivo.xml [--seconds N] [--tone]
 //   RosaCasterCli --icecast host:port/mount --password X [--codec mp3|aac|ogg|opus|flac]
-//                 [--bitrate 128] [--seconds 30] [--title "Artista - Titulo"] [--source tone|loopback|URL]
+//                 [--bitrate 128] [--seconds 30] [--title "Artista - Titulo"] [--source tone|loopback|URL] [--rate 48000]
 #include <juce_events/juce_events.h>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "Audio/AudioEngine.h"
@@ -62,6 +62,8 @@ int main (int argc, char* argv[])
         if (src.isEmpty() || src == "tone") cfg.source.type = SourceConfig::Type::TestTone;
         else if (src == "loopback")         cfg.source.type = SourceConfig::Type::Loopback;
         else { cfg.source.type = SourceConfig::Type::Network; cfg.source.networkUrl = src; }
+        if (args.containsOption ("--rate"))
+            cfg.source.networkSampleRate = args.getValueForOption ("--rate").getIntValue();
 
         cfg.metadata.mode = MetadataConfig::Mode::Manual;
         cfg.metadata.manualText = args.containsOption ("--title") ? args.getValueForOption ("--title")

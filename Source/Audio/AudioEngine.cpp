@@ -46,6 +46,7 @@ AudioEngine::~AudioEngine()
     old.clear();
 
     cancelPendingUpdate();
+    monitor.close();
     dsp.clearPlugins();
     deviceManager.closeAudioDevice();
 }
@@ -142,6 +143,7 @@ void AudioEngine::onAudio (const float* const* chans, int numCh, int numSamples,
         // Medidores
         const auto* l = view.getReadPointer (0);
         const auto* r = view.getReadPointer (1);
+        monitor.push (l, r, n, rate);
         float pl = 0, pr = 0, sl = 0, sr = 0;
         for (int i = 0; i < n; ++i)
         {

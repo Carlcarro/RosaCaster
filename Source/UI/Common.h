@@ -39,8 +39,13 @@ public:
 
     juce::String getFfmpeg() const { return Codecs::findFfmpeg (config.options.ffmpegPath); }
 
+    /** Tras importar un respaldo se bloquea el guardado, para no pisar el archivo importado al cerrar. */
+    bool saveBlocked = false;
+
     void save()
     {
+        if (saveBlocked)
+            return;
         config.dsp.plugins = engine.getDsp().capturePluginEntries();
         if (! config.save (configFile))
             Log::error ("Config", "No se pudo guardar " + configFile.getFullPathName());
@@ -54,6 +59,19 @@ public:
         return ok;
     }
 
+    /** Abre (o apaga) el monitor de escucha segun la configuracion. */
+    bool applyMonitor()
+    {
+        juce::String err;
+        const bool ok = engine.getMonitor().open (config.source.monitorDeviceName, err);
+        if (ok && config.source.monitorDeviceName.isNotEmpty())
+            Log::info ("Monitor", "Escuchando la salida procesada en: " + config.source.monitorDeviceName);
+        if (! ok)
+            Log::error ("Monitor", err);
+        lastMonitorError = ok ? juce::String() : err;
+        return ok;
+    }
+
     void applyEncoders()  { engine.setEncoders (config.encoders, config.station, getFfmpeg()); }
     void applyMetadata()  { engine.setMetadataConfig (config.metadata); }
     void applyDspNative() { engine.getDsp().setNativeConfig (config.dsp); }
@@ -61,7 +79,7 @@ public:
     void startAll() { engine.startStreaming(); Log::info ("RosaCaster", "Transmision iniciada"); }
     void stopAll()  { engine.stopStreaming();  Log::info ("RosaCaster", "Transmision detenida por el usuario"); }
 
-    juce::String lastSourceError;
+    juce::String lastSourceError, lastMonitorError;
 };
 
 //==============================================================================

@@ -44,10 +44,15 @@ private:
     void refreshLoopbackDevices();
     void updateVisibility();
     void apply();
+    void refreshMonitorDevices();
+    void applyMonitorChoice();
+    bool monitorWouldFeedBack (const juce::String& monitorName) const;
 
     AppController& app;
     juce::Label title;
-    juce::ComboBox typeBox, loopbackBox, rateBox;
+    juce::ComboBox typeBox, loopbackBox, rateBox, monitorBox;
+    juce::StringArray monitorDevices;
+    juce::Label monitorHint;
     juce::TextButton refreshButton { "Actualizar lista" }, applyButton { "Aplicar fuente" };
     juce::TextEditor urlEditor;
     juce::Label status, loopbackHint;
@@ -168,7 +173,13 @@ private:
                        askOnClose { "Preguntar antes de cerrar" },
                        tray { "Minimizar a la bandeja del sistema" };
     juce::TextButton browseButton { "Buscar..." }, testButton { "Probar ffmpeg" }, applyButton { "Guardar opciones" },
-                     openFolderButton { "Abrir carpeta de configuracion" };
+                     openFolderButton { "Abrir carpeta de configuracion" },
+                     exportButton { "Exportar respaldo (.zip)..." }, importButton { "Importar respaldo (.zip)..." };
+    juce::Label backupHint;
+
+    void exportBackup();
+    void importBackup();
+    void restoreFromZip (const juce::File&);
     juce::Label instanceLabel;
     juce::Viewport viewport;
     std::unique_ptr<juce::FileChooser> chooser;

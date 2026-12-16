@@ -74,7 +74,7 @@ struct SourceConfig
     juce::String loopbackDeviceId;    // id del dispositivo de reproduccion (vacio = predeterminado)
     juce::String networkUrl;          // retransmision / transcodificacion
     int networkSampleRate = 44100;
-    juce::String monitorDeviceName;   // reservado (monitoreo)
+    juce::String monitorDeviceName;   // salida para escuchar lo procesado (vacio = apagado)
 
     std::unique_ptr<juce::XmlElement> toXml() const;
     void fromXml (const juce::XmlElement*);

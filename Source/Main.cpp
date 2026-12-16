@@ -140,7 +140,7 @@ public:
     void initialise (const juce::String& commandLine) override
     {
         juce::String instance = "Principal";
-        bool autostart = false;
+        bool autostart = false, restarted = false;
         for (auto& a : juce::StringArray::fromTokens (commandLine, true))
         {
             auto arg = a.unquoted();
@@ -148,11 +148,13 @@ public:
                 instance = arg.fromFirstOccurrenceOf ("=", false, false).unquoted().trim();
             if (arg == "--autostart")
                 autostart = true;
+            if (arg == "--restarted")
+                restarted = true;
         }
         if (instance.isEmpty()) instance = "Principal";
 
         lock = std::make_unique<juce::InterProcessLock> ("RosaCaster_" + juce::File::createLegalFileName (instance));
-        if (! lock->enter (0))
+        if (! lock->enter (restarted ? 20000 : 0))   // al reiniciar, esperar a que cierre la anterior
         {
             juce::AlertWindow::showMessageBox (juce::MessageBoxIconType::WarningIcon, "RosaCaster",
                                                "La instancia \"" + instance + "\" ya esta abierta.\n"
@@ -172,6 +174,7 @@ public:
         app->applyEncoders();
         if (! app->applySource())
             Log::error ("Fuente", app->lastSourceError);
+        app->applyMonitor();
 
         applySystemOptions (app->config, instance);
 
