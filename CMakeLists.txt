@@ -128,8 +128,7 @@ target_sources(RosaCaster PRIVATE
     Source/UI/DspPanel.cpp
     Source/UI/MetadataPanel.cpp
     Source/UI/SchedulerPanel.cpp
-    Source/UI/OptionsPanel.cpp
-    Source/UI/LogPanel.cpp)
+    Source/UI/OptionsPanel.cpp)
 
 rosacaster_configure(RosaCaster)
 

@@ -1,0 +1,100 @@
+name: Compilar Windows (32 y 64 bits)
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: RosaCaster ${{ matrix.arch }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            bits: 64
+          - arch: Win32
+            bits: 32
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache de JUCE
+        uses: actions/cache@v4
+        with:
+          path: _deps/JUCE
+          key: juce-9.0.7
+
+      - name: Descargar JUCE
+        shell: pwsh
+        run: |
+          if (-not (Test-Path _deps/JUCE/CMakeLists.txt)) {
+            git clone --depth 1 --branch 9.0.7 https://github.com/juce-framework/JUCE.git _deps/JUCE
+          }
+
+      - name: Descargar ASIO SDK (opcional, GPLv3)
+        id: asio
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest -Uri "https://www.steinberg.net/asiosdk" -OutFile asiosdk.zip -MaximumRedirection 10
+          Expand-Archive asiosdk.zip -DestinationPath _deps/asio_raw -Force
+          $h = Get-ChildItem _deps/asio_raw -Recurse -Filter iasiodrv.h | Select-Object -First 1
+          if (-not $h) { throw "No se encontro iasiodrv.h" }
+          $root = $h.Directory.Parent.FullName
+          "dir=$root" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "ASIO SDK en $root"
+
+      - name: Configurar
+        shell: pwsh
+        run: |
+          $asio = "${{ steps.asio.outputs.dir }}"
+          cmake -S . -B build -A ${{ matrix.arch }} `
+            -DROSACASTER_JUCE_DIR="$PWD/_deps/JUCE" `
+            -DROSACASTER_ASIO_SDK_DIR="$asio" `
+            -DROSACASTER_BUILD_CLI=ON
+
+      - name: Compilar
+        run: cmake --build build --config Release --parallel
+
+      - name: Descargar ffmpeg (codificador externo)
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip" -OutFile ffmpeg.zip
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg_raw -Force
+
+      - name: Empaquetar
+        shell: pwsh
+        run: |
+          $out = "RosaCaster-win${{ matrix.bits }}"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          Copy-Item build/RosaCaster_artefacts/Release/RosaCaster.exe $out/
+          Copy-Item build/RosaCasterCli_artefacts/Release/RosaCasterCli.exe $out/
+          $ff = Get-ChildItem ffmpeg_raw -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          Copy-Item $ff.FullName $out/
+          $lic = Get-ChildItem ffmpeg_raw -Recurse -Filter LICENSE.txt | Select-Object -First 1
+          if ($lic) { Copy-Item $lic.FullName "$out/ffmpeg-LICENSE.txt" }
+          Copy-Item README.md $out/LEEME.md
+          Copy-Item docs/LICENCIAS.md $out/
+          $asio = if ("${{ steps.asio.outputs.dir }}") { "con ASIO" } else { "sin ASIO" }
+          "RosaCaster ${{ matrix.bits }} bits ($asio) - compilado $(Get-Date -Format 'yyyy-MM-dd HH:mm') - commit ${{ github.sha }}" | Out-File "$out/VERSION.txt"
+          Compress-Archive -Path "$out/*" -DestinationPath "$out.zip" -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RosaCaster-win${{ matrix.bits }}
+          path: RosaCaster-win${{ matrix.bits }}.zip
+
+      - name: Publicar version (solo tags v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: RosaCaster-win${{ matrix.bits }}.zip
