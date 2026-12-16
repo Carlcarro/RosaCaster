@@ -1,5 +1,12 @@
 #include "AudioEngine.h"
 #include "Core/Log.h"
+#if JUCE_WINDOWS
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #include <windows.h>
+ #include <avrt.h>
+#endif
 
 namespace rosa
 {
@@ -27,6 +34,7 @@ AudioEngine::AudioEngine() : juce::Thread ("RosaCaster servicio")
     dsp.prepare (44100.0, dspBlockSize);
     preparedRate = 44100.0;
     startThread (juce::Thread::Priority::low);
+    processThread = std::thread ([this] { processLoop(); });
 }
 
 AudioEngine::~AudioEngine()
@@ -36,6 +44,11 @@ AudioEngine::~AudioEngine()
     stopThread (8000);
 
     stopSource();
+
+    processShouldExit = true;
+    processEvent.signal();
+    if (processThread.joinable())
+        processThread.join();
 
     std::vector<std::shared_ptr<EncoderInstance>> old;
     {
@@ -127,6 +140,8 @@ juce::String AudioEngine::getSourceDescription() const
 }
 
 //==============================================================================
+// La fuente solo copia el audio a un colchon (FIFO) y vuelve de inmediato: asi la
+// captura nunca se atrasa aunque un plugin pesado (Stereo Tool) tarde en procesar.
 void AudioEngine::onAudio (const float* const* chans, int numCh, int numSamples, double rate)
 {
     if (numCh <= 0 || numSamples <= 0)
@@ -139,14 +154,74 @@ void AudioEngine::onAudio (const float* const* chans, int numCh, int numSamples,
     }
     audioSeen = true;
 
+    const float* l = chans[0];
+    const float* r = numCh > 1 ? chans[1] : chans[0];
+
+    if (inFifo.getFreeSpace() < numSamples)
+    {
+        fifoOverflows.fetch_add (1);   // el procesado no da abasto: se descarta este bloque
+        processEvent.signal();
+        return;
+    }
+
+    int s1, z1, s2, z2;
+    inFifo.prepareToWrite (numSamples, s1, z1, s2, z2);
+    inRing.copyFrom (0, s1, l, z1);
+    inRing.copyFrom (1, s1, r, z1);
+    if (z2 > 0)
+    {
+        inRing.copyFrom (0, s2, l + z1, z2);
+        inRing.copyFrom (1, s2, r + z1, z2);
+    }
+    inFifo.finishedWrite (z1 + z2);
+    processEvent.signal();
+}
+
+void AudioEngine::processLoop()
+{
+   #if JUCE_WINDOWS
+    DWORD taskIndex = 0;
+    HANDLE task = AvSetMmThreadCharacteristicsW (L"Pro Audio", &taskIndex);
+   #endif
+
+    while (! processShouldExit.load())
+    {
+        processEvent.wait (20);
+
+        while (! processShouldExit.load())
+        {
+            const int ready = inFifo.getNumReady();
+            if (ready <= 0)
+                break;
+
+            const int n = juce::jmin (ready, processChunk);
+            int s1, z1, s2, z2;
+            inFifo.prepareToRead (n, s1, z1, s2, z2);
+            work.copyFrom (0, 0, inRing, 0, s1, z1);
+            work.copyFrom (1, 0, inRing, 1, s1, z1);
+            if (z2 > 0)
+            {
+                work.copyFrom (0, z1, inRing, 0, s2, z2);
+                work.copyFrom (1, z1, inRing, 1, s2, z2);
+            }
+            inFifo.finishedRead (z1 + z2);
+
+            processBlock (z1 + z2, currentRate.load());
+        }
+    }
+
+   #if JUCE_WINDOWS
+    if (task != nullptr)
+        AvRevertMmThreadCharacteristics (task);
+   #endif
+}
+
+void AudioEngine::processBlock (int numSamples, double rate)
+{
     const bool dspReady = preparedRate.load() == rate;
 
-    for (int offset = 0; offset < numSamples; offset += workCapacity)
     {
-        const int n = juce::jmin (workCapacity, numSamples - offset);
-
-        work.copyFrom (0, 0, chans[0] + offset, n);
-        work.copyFrom (1, 0, (numCh > 1 ? chans[1] : chans[0]) + offset, n);
+        const int n = numSamples;
 
         juce::AudioBuffer<float> view (work.getArrayOfWritePointers(), 2, n);
         if (dspReady)

@@ -80,6 +80,9 @@ public:
 
         if (logNow)
         {
+            if (const int ov = engine.takeFifoOverflows(); ov > 0)
+                Log::warn ("Diagnostico", "El procesado no dio abasto " + juce::String (ov)
+                                          + " vez/veces en 30 s (se perdio audio). Un plugin usa demasiada CPU.");
             if (! engine.isDspActive())
                 Log::warn ("Diagnostico", "DSP INACTIVO: la fuente va a " + juce::String (engine.getSampleRate(), 0)
                                            + " Hz y la cadena aun no esta preparada (el audio sale sin procesar)");
@@ -90,7 +93,8 @@ public:
                                            + ", compresor " + (config.dsp.compEnabled ? "si" : "no")
                                            + ", limitador " + (config.dsp.limiterEnabled ? juce::String (config.dsp.limiterCeilingDb, 1) + " dB" : juce::String ("no"))
                                            + ", plugins " + (config.dsp.pluginsFirst ? "antes" : "despues") + " del EQ, "
-                                           + juce::String (sizeof (void*) == 8 ? "64" : "32") + " bits");
+                                           + juce::String (sizeof (void*) == 8 ? "64" : "32") + " bits, colchon "
+                                           + juce::String (engine.getFifoMs(), 0) + " ms");
         }
 
         for (int i = 0; i < dsp.getNumPlugins(); ++i)

@@ -9,6 +9,7 @@
 #include "Stream/MetadataReader.h"
 #include <memory>
 #include <vector>
+#include <thread>
 
 namespace rosa
 {
@@ -64,6 +65,16 @@ public:
 
 private:
     void onAudio (const float* const* chans, int numCh, int numSamples, double sampleRate);
+    void processLoop();                               // hilo de procesado (DSP + encoders)
+    void processBlock (int numSamples, double rate);  // procesa 'work'
+
+public:
+    /** Veces que el colchon de entrada se lleno (el procesado no dio abasto). Se reinicia al leer. */
+    int takeFifoOverflows() noexcept { return fifoOverflows.exchange (0); }
+    /** Ocupacion actual del colchon de entrada, en ms. */
+    double getFifoMs() const noexcept { return inFifo.getNumReady() * 1000.0 / juce::jmax (1.0, currentRate.load()); }
+
+private:
     void handleAsyncUpdate() override;   // re-preparar DSP al cambiar la frecuencia
     void run() override;                 // hilo de servicio (metadatos/estadisticas)
 
@@ -76,6 +87,15 @@ private:
     std::atomic<double> currentRate { 44100.0 };
     std::atomic<double> preparedRate { 0.0 };
     std::atomic<bool> audioSeen { false };
+
+    // Colchon entre la fuente y el procesado (~3 s a 48 kHz)
+    juce::AbstractFifo inFifo { 1 << 17 };
+    juce::AudioBuffer<float> inRing { 2, 1 << 17 };
+    juce::WaitableEvent processEvent;
+    std::atomic<bool> processShouldExit { false };
+    std::atomic<int> fifoOverflows { 0 };
+    std::thread processThread;
+    static constexpr int processChunk = 1024;
     static constexpr int dspBlockSize = 2048;
 
     juce::AudioBuffer<float> work;
