@@ -75,7 +75,8 @@ private:
 
     std::atomic<double> currentRate { 44100.0 };
     std::atomic<double> preparedRate { 0.0 };
-    std::atomic<int> maxBlockSeen { 512 };
+    std::atomic<bool> audioSeen { false };
+    static constexpr int dspBlockSize = 2048;
 
     juce::AudioBuffer<float> work;
     std::vector<juce::int16> pcm;

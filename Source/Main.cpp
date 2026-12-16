@@ -168,12 +168,13 @@ public:
                    juce::String (sizeof (void*) == 8 ? "64" : "32") + " bits), instancia \"" + instance + "\"");
 
         // Restaurar motor
+        // Primero la fuente, para que los plugins se preparen a la frecuencia real
         app->applyDspNative();
-        auto pluginErrors = app->engine.getDsp().restorePlugins (app->config.dsp.plugins);
         app->applyMetadata();
         app->applyEncoders();
         if (! app->applySource())
             Log::error ("Fuente", app->lastSourceError);
+        auto pluginErrors = app->engine.getDsp().restorePlugins (app->config.dsp.plugins);
         app->applyMonitor();
 
         applySystemOptions (app->config, instance);

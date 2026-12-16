@@ -24,7 +24,7 @@ AudioEngine::AudioEngine() : juce::Thread ("RosaCaster servicio")
 {
     work.setSize (2, workCapacity);
     pcm.resize ((size_t) workCapacity * 2);
-    dsp.prepare (44100.0, 1024);
+    dsp.prepare (44100.0, dspBlockSize);
     preparedRate = 44100.0;
     startThread (juce::Thread::Priority::low);
 }
@@ -55,6 +55,7 @@ AudioEngine::~AudioEngine()
 bool AudioEngine::startSource (const SourceConfig& cfg, const juce::String& ffmpegPath, juce::String& error)
 {
     stopSource();
+    audioSeen = false;
 
     std::unique_ptr<AudioInput> in;
     switch (cfg.type)
@@ -88,8 +89,23 @@ bool AudioEngine::startSource (const SourceConfig& cfg, const juce::String& ffmp
     }
 
     Log::info ("Fuente", "Fuente activa: " + in->describe());
-    const juce::ScopedLock sl (inputLock);
-    input = std::move (in);
+    {
+        const juce::ScopedLock sl (inputLock);
+        input = std::move (in);
+    }
+
+    // Esperar el primer audio para preparar el DSP (y los plugins) a la frecuencia
+    // real ANTES de seguir, en vez de prepararlos a 44100 y cambiarlos despues.
+    if (juce::MessageManager::existsAndIsCurrentThread())
+    {
+        for (int i = 0; i < 60 && ! audioSeen.load(); ++i)
+            juce::Thread::sleep (10);
+        if (audioSeen.load())
+        {
+            cancelPendingUpdate();
+            handleAsyncUpdate();
+        }
+    }
     return true;
 }
 
@@ -121,11 +137,7 @@ void AudioEngine::onAudio (const float* const* chans, int numCh, int numSamples,
         currentRate = rate;
         triggerAsyncUpdate();
     }
-    if (numSamples > maxBlockSeen.load())
-    {
-        maxBlockSeen = numSamples;
-        triggerAsyncUpdate();
-    }
+    audioSeen = true;
 
     const bool dspReady = preparedRate.load() == rate;
 
@@ -176,10 +188,11 @@ void AudioEngine::onAudio (const float* const* chans, int numCh, int numSamples,
 void AudioEngine::handleAsyncUpdate()
 {
     const double rate = currentRate.load();
-    const int block = juce::jmax (512, juce::nextPowerOfTwo (maxBlockSeen.load()));
-    if (rate != preparedRate.load() || block > dsp.getMaxBlockSize())
+    // Tamano de bloque FIJO: la cadena divide los bloques grandes, asi los plugins
+    // se preparan una sola vez y no se reinician en plena transmision.
+    if (rate != preparedRate.load())
     {
-        dsp.prepare (rate, juce::jmin (block, workCapacity));
+        dsp.prepare (rate, dspBlockSize);
         preparedRate = rate;
         Log::info ("DSP", "Procesando a " + juce::String (rate, 0) + " Hz (bloque " + juce::String (dsp.getMaxBlockSize()) + ")");
     }

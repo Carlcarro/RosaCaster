@@ -187,16 +187,20 @@ void LoopbackInput::run()
     const int maxFrames = (int) rate; // 1 s
     juce::AudioBuffer<float> buf (2, maxFrames);
 
-    // Reloj para rellenar con silencio: Windows no entrega paquetes cuando nada suena,
-    // pero el servidor necesita recibir audio continuo.
-    juce::int64 framesDelivered = 0;
-    const double startMs = juce::Time::getMillisecondCounterHiRes();
+    // Relleno de silencio: Windows deja de entregar paquetes cuando nada suena,
+    // pero el servidor necesita audio continuo. Solo se rellena cuando de verdad
+    // no llega nada durante un rato (inactivo); mientras llegan paquetes NUNCA se
+    // inserta silencio, porque eso corta el audio real (saltos y voz distorsionada).
     const int silenceChunk = (int) (rate / 100); // 10 ms
+    const double idleThresholdMs = 200.0;
+    double lastPacketMs = juce::Time::getMillisecondCounterHiRes();
+    juce::int64 silenceDelivered = 0;
+    int discontinuities = 0;
+    double lastGlitchLogMs = lastPacketMs;
 
     while (running)
     {
         UINT32 packet = 0;
-        bool gotAny = false;
 
         while (running && SUCCEEDED (capture->GetNextPacketSize (&packet)) && packet > 0)
         {
@@ -205,6 +209,9 @@ void LoopbackInput::run()
             DWORD flags = 0;
             if (FAILED (capture->GetBuffer (&data, &frames, &flags, nullptr, nullptr)))
                 break;
+
+            if ((flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0)
+                ++discontinuities;
 
             const int n = juce::jmin ((int) frames, maxFrames);
             auto* l = buf.getWritePointer (0);
@@ -219,51 +226,54 @@ void LoopbackInput::run()
                 for (int i = 0; i < n; ++i)
                 {
                     const auto* frame = data + (size_t) i * (size_t) blockAlign;
-                    float s[2] = { 0.0f, 0.0f };
+                    float smp[2] = { 0.0f, 0.0f };
                     for (int c = 0; c < juce::jmin (2, channels); ++c)
                     {
                         if (isFloat && bits == 32)
-                            s[c] = reinterpret_cast<const float*> (frame)[c];
+                            smp[c] = reinterpret_cast<const float*> (frame)[c];
                         else if (bits == 16)
-                            s[c] = reinterpret_cast<const juce::int16*> (frame)[c] / 32768.0f;
+                            smp[c] = reinterpret_cast<const juce::int16*> (frame)[c] / 32768.0f;
                         else if (bits == 24)
                         {
                             auto* b = frame + c * 3;
                             const int v = (int) ((juce::uint32) b[0] << 8 | (juce::uint32) b[1] << 16 | (juce::uint32) b[2] << 24) >> 8;
-                            s[c] = v / 8388608.0f;
+                            smp[c] = v / 8388608.0f;
                         }
                         else if (bits == 32)
-                            s[c] = (float) (reinterpret_cast<const juce::int32*> (frame)[c] / 2147483648.0);
+                            smp[c] = (float) (reinterpret_cast<const juce::int32*> (frame)[c] / 2147483648.0);
                     }
-                    l[i] = s[0];
-                    r[i] = channels > 1 ? s[1] : s[0];
+                    l[i] = smp[0];
+                    r[i] = channels > 1 ? smp[1] : smp[0];
                 }
             }
 
             capture->ReleaseBuffer (frames);
             callback (buf.getArrayOfReadPointers(), 2, n, rate);
-            framesDelivered += n;
-            gotAny = true;
+            lastPacketMs = juce::Time::getMillisecondCounterHiRes();
+            silenceDelivered = 0;
         }
 
-        if (! gotAny)
+        const double now = juce::Time::getMillisecondCounterHiRes();
+        const double idleMs = now - lastPacketMs;
+        if (idleMs > idleThresholdMs)
         {
-            const double elapsedMs = juce::Time::getMillisecondCounterHiRes() - startMs;
-            const auto expected = (juce::int64) (elapsedMs * rate / 1000.0);
-            // Si vamos atrasados mas de 30 ms, no hay audio sonando: entregar silencio
-            while (expected - framesDelivered > (juce::int64) (rate * 0.03))
+            // Inactivo: entregar silencio al ritmo del reloj desde el ultimo paquete real
+            const auto expected = (juce::int64) (idleMs * rate / 1000.0);
+            while (running && expected - silenceDelivered >= silenceChunk)
             {
                 buf.clear (0, silenceChunk);
                 callback (buf.getArrayOfReadPointers(), 2, silenceChunk, rate);
-                framesDelivered += silenceChunk;
+                silenceDelivered += silenceChunk;
             }
         }
-        else
+
+        if (discontinuities > 0 && now - lastGlitchLogMs > 60000.0)
         {
-            // Mientras llegan paquetes, el reloj lo marca la tarjeta: se resincroniza
-            // la referencia para que el relleno solo actue cuando realmente no hay audio.
-            const double elapsedMs = juce::Time::getMillisecondCounterHiRes() - startMs;
-            framesDelivered = (juce::int64) (elapsedMs * rate / 1000.0);
+            Log::warn ("Fuente", "Windows informo " + juce::String (discontinuities)
+                                 + " corte(s) en la captura en el ultimo minuto (el equipo no alcanzo a leer el audio a tiempo; "
+                                   "revise el uso de CPU)");
+            discontinuities = 0;
+            lastGlitchLogMs = now;
         }
 
         Sleep (5);
