@@ -148,6 +148,9 @@ void MainComponent::timerCallback()
 {
     meter.setLevels (app.engine.getAndResetLevels());
 
+    if (tickCount % 20 == 19)
+        app.updateDiagnostics();
+
     if (++tickCount % 5 != 0)
         return;
 

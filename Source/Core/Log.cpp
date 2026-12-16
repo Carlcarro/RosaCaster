@@ -69,6 +69,13 @@ juce::Array<Log::Entry> Log::getEntriesSince (juce::int64& lastSeenIndex)
     return result;
 }
 
+juce::File Log::getLogFile()
+{
+    auto& s = state();
+    const juce::ScopedLock sl (s.lock);
+    return s.file;
+}
+
 void Log::setLogFile (const juce::File& f)
 {
     auto& s = state();

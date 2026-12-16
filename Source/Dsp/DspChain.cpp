@@ -162,6 +162,7 @@ void DspChain::prepare (double sr, int bs)
     outGain.reset (sr, 0.05);
     makeupGain.reset (sr, 0.05);
     chunkBuffer.setSize (2, maxBlock);
+    diagIn.setSize (2, maxBlock);
 
     for (auto& p : plugins)
         p->prepare (sr, maxBlock);
@@ -297,9 +298,46 @@ void DspChain::processLimiter (juce::dsp::AudioBlock<float>& block)
 
 void DspChain::processPlugins (juce::AudioBuffer<float>& view)
 {
+    const int n = view.getNumSamples();
     for (auto& p : plugins)
-        if (! p->bypassed.load())
-            p->process (view);
+    {
+        if (p->bypassed.load())
+            continue;
+
+        // Copia de la entrada para medir cuanto cambia el audio este plugin
+        if (n <= diagIn.getNumSamples())
+        {
+            diagIn.copyFrom (0, 0, view, 0, 0, n);
+            diagIn.copyFrom (1, 0, view, 1, 0, n);
+        }
+
+        p->process (view);
+
+        auto& st = p->stats;
+        st.blocks.fetch_add (1);
+        st.samples.fetch_add (n);
+        st.lastProcessMs = juce::Time::getMillisecondCounter();
+        if (n <= diagIn.getNumSamples())
+        {
+            float in = 0, out = 0, diff = 0;
+            for (int c = 0; c < 2; ++c)
+            {
+                const float* a = diagIn.getReadPointer (c);
+                const float* b = view.getReadPointer (c);
+                for (int i = 0; i < n; ++i)
+                {
+                    in += a[i] * a[i];
+                    out += b[i] * b[i];
+                    const float d = b[i] - a[i];
+                    diff += d * d;
+                }
+            }
+            st.inSumSq = st.inSumSq.load() + in * 0.5f;
+            st.outSumSq = st.outSumSq.load() + out * 0.5f;
+            st.diffSumSq = st.diffSumSq.load() + diff * 0.5f;
+            st.windowSamples.fetch_add (n);
+        }
+    }
 }
 
 //==============================================================================
@@ -319,6 +357,8 @@ void DspChain::addPlugin (std::unique_ptr<ChainPlugin> p)
 {
     if (p == nullptr) return;
     p->prepare (sampleRate, maxBlock);   // preparado antes de entrar a la cadena
+    Log::info ("DSP", "En la cadena: " + p->getName() + " [" + p->getFormatName() + "] " + p->getPath()
+                      + " | latencia " + juce::String (p->getLatencySamples()) + " muestras a " + juce::String (sampleRate, 0) + " Hz");
     const juce::ScopedLock sl (lock);
     plugins.push_back (std::move (p));
 }

@@ -195,7 +195,8 @@ public:
 private:
     void timerCallback() override;
     juce::TextEditor text;
-    juce::TextButton clearButton { "Limpiar" };
+    juce::TextButton clearButton { "Limpiar" }, openFolderButton { "Abrir carpeta del registro" };
+    juce::Label pathLabel;
     juce::int64 lastIndex = 0;
 };
 } // namespace rosa

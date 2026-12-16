@@ -72,6 +72,54 @@ public:
         return ok;
     }
 
+    /** Llamar 1 vez por segundo desde el hilo de mensajes: mide cada plugin y cada 30 s lo anota en el registro. */
+    void updateDiagnostics()
+    {
+        auto& dsp = engine.getDsp();
+        const bool logNow = (++diagTicks % 30) == 0;
+
+        if (logNow)
+        {
+            if (! engine.isDspActive())
+                Log::warn ("Diagnostico", "DSP INACTIVO: la fuente va a " + juce::String (engine.getSampleRate(), 0)
+                                           + " Hz y la cadena aun no esta preparada (el audio sale sin procesar)");
+            else
+                Log::info ("Diagnostico", "DSP activo a " + juce::String (engine.getSampleRate(), 0) + " Hz, "
+                                           + juce::String (dsp.getNumPlugins()) + " plugin(s), "
+                                           + "EQ " + (config.dsp.eqEnabled ? "si" : "no")
+                                           + ", compresor " + (config.dsp.compEnabled ? "si" : "no")
+                                           + ", limitador " + (config.dsp.limiterEnabled ? juce::String (config.dsp.limiterCeilingDb, 1) + " dB" : juce::String ("no"))
+                                           + ", plugins " + (config.dsp.pluginsFirst ? "antes" : "despues") + " del EQ, "
+                                           + juce::String (sizeof (void*) == 8 ? "64" : "32") + " bits");
+        }
+
+        for (int i = 0; i < dsp.getNumPlugins(); ++i)
+        {
+            auto* p = dsp.getPlugin (i);
+            if (p == nullptr) continue;
+            p->lastSnapshot = p->takeSnapshot();
+            if (! logNow) continue;
+
+            const auto& sn = p->lastSnapshot;
+            juce::String line;
+            line << (i + 1) << ". " << p->getName() << " [" << p->getFormatName() << "] ";
+            if (p->bypassed.load())
+                line << "BYPASS (no se procesa)";
+            else if (! sn.active)
+                line << "NO RECIBE AUDIO (bloques totales: " << sn.blocks << ")";
+            else
+            {
+                line << "bloques=" << sn.blocks
+                     << " | entrada " << juce::String (sn.inDb, 1) << " dB -> salida " << juce::String (sn.outDb, 1) << " dB"
+                     << " | diferencia " << juce::String (sn.diffDb, 1) << " dB";
+                if (sn.inDb > -60.0f && sn.diffDb < sn.inDb - 60.0f)
+                    line << "  << EL PLUGIN DEVUELVE EL AUDIO SIN CAMBIOS";
+            }
+            Log::info ("Diagnostico", line);
+        }
+    }
+    int diagTicks = 0;
+
     void applyEncoders()  { engine.setEncoders (config.encoders, config.station, getFfmpeg()); }
     void applyMetadata()  { engine.setMetadataConfig (config.metadata); }
     void applyDspNative() { engine.getDsp().setNativeConfig (config.dsp); }

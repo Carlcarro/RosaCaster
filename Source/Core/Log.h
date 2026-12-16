@@ -29,6 +29,7 @@ public:
 
     /** Si se define, cada linea tambien se escribe a este archivo. */
     static void setLogFile (const juce::File&);
+    static juce::File getLogFile();
 
     /** Si es true, tambien imprime en stdout (herramienta CLI). */
     static void setEchoToStdout (bool);

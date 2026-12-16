@@ -245,6 +245,18 @@ LogPanel::LogPanel()
     addAndMakeVisible (text);
     clearButton.onClick = [this] { text.clear(); };
     addAndMakeVisible (clearButton);
+
+    const auto logFile = Log::getLogFile();
+    openFolderButton.onClick = [logFile]
+    {
+        if (logFile.existsAsFile()) logFile.revealToUser();
+        else logFile.getParentDirectory().startAsProcess();
+    };
+    addAndMakeVisible (openFolderButton);
+    pathLabel.setText ("Archivo: " + logFile.getFullPathName() + "   (cada 30 s se anota el estado del DSP y de cada plugin)",
+                       juce::dontSendNotification);
+    pathLabel.setColour (juce::Label::textColourId, Colours::dimText);
+    addAndMakeVisible (pathLabel);
     startTimer (500);
 }
 
@@ -267,7 +279,11 @@ void LogPanel::timerCallback()
 void LogPanel::resized()
 {
     auto r = getLocalBounds().reduced (12);
-    clearButton.setBounds (r.removeFromBottom (30).removeFromRight (110));
+    auto bottom = r.removeFromBottom (30);
+    clearButton.setBounds (bottom.removeFromRight (110));
+    bottom.removeFromRight (8);
+    openFolderButton.setBounds (bottom.removeFromRight (230));
+    pathLabel.setBounds (bottom);
     r.removeFromBottom (6);
     text.setBounds (r);
 }

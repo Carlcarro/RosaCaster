@@ -79,5 +79,6 @@ private:
     float limiterGain = 1.0f, limiterCeiling = 0.89f, limiterReleaseCoef = 0.0005f;
     void processLimiter (juce::dsp::AudioBlock<float>&);
     juce::AudioBuffer<float> chunkBuffer;
+    juce::AudioBuffer<float> diagIn;   // copia para medir el efecto de cada plugin
 };
 } // namespace rosa

@@ -86,7 +86,7 @@ DspPanel::DspPanel (AppController& a) : app (a)
         addAndMakeVisible (t);
 
     // Plugins
-    pluginList.setRowHeight (28);
+    pluginList.setRowHeight (46);
     pluginList.setColour (juce::ListBox::backgroundColourId, juce::Colour (0x99101010));
     addAndMakeVisible (pluginList);
     for (auto* b : { &addButton, &removeButton, &upButton, &downButton, &editorButton })
@@ -122,6 +122,7 @@ DspPanel::DspPanel (AppController& a) : app (a)
         if (auto* p = app.engine.getDsp().getPlugin (pluginList.getSelectedRow()))
         {
             p->bypassed = bypassToggle.getToggleState();
+            Log::info ("DSP", p->getName() + (p->bypassed.load() ? ": BYPASS activado (no procesa)" : ": procesando"));
             pluginsChanged();
         }
     };
@@ -152,6 +153,7 @@ void DspPanel::timerCallback()
     const double sr = juce::jmax (1.0, app.engine.getSampleRate());
     latencyLabel.setText ("Latencia de plugins: " + juce::String (lat) + " muestras (" + juce::String (lat * 1000.0 / sr, 1) + " ms)",
                           juce::dontSendNotification);
+    pluginList.repaint();   // medicion en vivo de cada plugin
 }
 
 void DspPanel::pluginsChanged()
@@ -242,10 +244,39 @@ void DspPanel::paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool 
     if (selected) g.fillAll (Colours::green.withAlpha (0.25f));
     g.setColour (p->bypassed ? Colours::dimText : Colours::text);
     g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
-    g.drawText (juce::String (row + 1) + ".  " + p->getName(), 8, 0, w - 130, h, juce::Justification::centredLeft, true);
+    const int h1 = h / 2 + 2;
+    g.drawText (juce::String (row + 1) + ".  " + p->getName(), 8, 0, w - 130, h1, juce::Justification::centredLeft, true);
     g.setFont (juce::FontOptions (12.0f));
     g.setColour (p->bypassed ? Colours::orange : Colours::green);
-    g.drawText (p->bypassed ? "BYPASS" : p->getFormatName(), w - 120, 0, 112, h, juce::Justification::centredRight);
+    g.drawText (p->bypassed ? "BYPASS" : p->getFormatName(), w - 120, 0, 112, h1, juce::Justification::centredRight);
+
+    // Medicion en vivo: cuanto cambia el audio este plugin
+    const auto& sn = p->lastSnapshot;
+    juce::String info;
+    auto colour = Colours::dimText;
+    if (p->bypassed.load())
+        info = "sin procesar (bypass)";
+    else if (! sn.active)
+    {
+        info = "NO RECIBE AUDIO";
+        colour = Colours::red;
+    }
+    else
+    {
+        info << "entra " << juce::String (sn.inDb, 1) << " dB  ->  sale " << juce::String (sn.outDb, 1) << " dB";
+        if (sn.inDb > -60.0f && sn.diffDb < sn.inDb - 60.0f)
+        {
+            info << "   (SIN CAMBIOS)";
+            colour = Colours::orange;
+        }
+        else
+        {
+            info << "   (procesando)";
+            colour = Colours::green;
+        }
+    }
+    g.setColour (colour);
+    g.drawText (info, 26, h1 - 4, w - 34, h - h1, juce::Justification::centredLeft, true);
 }
 
 void DspPanel::listBoxItemDoubleClicked (int row, const juce::MouseEvent&)
